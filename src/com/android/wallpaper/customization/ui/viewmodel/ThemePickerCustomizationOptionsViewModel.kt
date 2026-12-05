@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityManager
 import com.android.customization.packtheme.ui.viewmodel.PackThemeViewModel
 import com.android.customization.picker.clock.ui.viewmodel.ClockPickerViewModel
 import com.android.customization.picker.color.ui.viewmodel.ColorPickerViewModel
+import com.android.customization.picker.font.ui.viewmodel.FontPickerViewModel
 import com.android.customization.picker.grid.ui.viewmodel.GridPickerViewModel
 import com.android.customization.picker.icon.ui.viewmodel.AppIconPickerViewModel
 import com.android.customization.picker.mode.ui.viewmodel.DarkModeViewModel
@@ -30,6 +31,7 @@ import com.android.wallpaper.config.BaseFlags
 import com.android.wallpaper.customization.ui.util.ThemePickerCustomizationOptionUtil
 import com.android.wallpaper.customization.ui.util.ThemePickerCustomizationOptionUtil.ThemePickerHomeCustomizationOption.APP_ICONS
 import com.android.wallpaper.customization.ui.util.ThemePickerCustomizationOptionUtil.ThemePickerHomeCustomizationOption.COLORS
+import com.android.wallpaper.customization.ui.util.ThemePickerCustomizationOptionUtil.ThemePickerHomeCustomizationOption.FONT
 import com.android.wallpaper.customization.ui.util.ThemePickerCustomizationOptionUtil.ThemePickerHomeCustomizationOption.GRID
 import com.android.wallpaper.customization.ui.util.ThemePickerCustomizationOptionUtil.ThemePickerLockCustomizationOption.CLOCK
 import com.android.wallpaper.customization.ui.util.ThemePickerCustomizationOptionUtil.ThemePickerLockCustomizationOption.SHORTCUTS
@@ -73,6 +75,7 @@ constructor(
     defaultCustomizationOptionsViewModelFactory: DefaultCustomizationOptionsViewModel.Factory,
     keyguardQuickAffordancePickerViewModel2Factory: KeyguardQuickAffordancePickerViewModel2.Factory,
     colorPickerViewModelFactory: ColorPickerViewModel.Factory,
+    fontPickerViewModelFactory: FontPickerViewModel.Factory,
     clockPickerViewModelFactory: ClockPickerViewModel.Factory,
     gridPickerViewModelFactory: GridPickerViewModel.Factory,
     appIconPickerViewModelFactory: AppIconPickerViewModel.Factory,
@@ -101,37 +104,30 @@ constructor(
             initialDeepLinkShortcutSlotId = initialDeepLinkShortcutSlotId,
         )
     val colorPickerViewModel2 = colorPickerViewModelFactory.create(viewModelScope = viewModelScope)
+    val fontPickerViewModel = fontPickerViewModelFactory.create(viewModelScope)
     val gridPickerViewModel = gridPickerViewModelFactory.create(viewModelScope = viewModelScope)
     val appIconPickerViewModel =
         appIconPickerViewModelFactory.create(viewModelScope = viewModelScope)
 
     override val customizationOptionsData: Flow<CustomizationOptionsData> =
-        if (BaseFlags.get(appContext).isExtendibleThemeManager()) {
-            combine(
-                gridPickerViewModel.isGridCustomizationAvailable,
-                appIconPickerViewModel.isIconStyleAvailable,
-                appIconPickerViewModel.isShapeOptionsAvailable,
-            ) { isGridCustomizationAvailable, isIconStyleAvailable, isShapeOptionsAvailable ->
-                ThemePickerCustomizationOptionsData(
-                    isGridCustomizationAvailable = isGridCustomizationAvailable,
-                    isIconStyleAvailable = isIconStyleAvailable,
-                    isShapeAvailable = isShapeOptionsAvailable,
-                    isColorCustomizationAvailable = !ActivityUtils.isSUWMode(appContext),
-                )
-            }
-        } else {
-            combine(
-                gridPickerViewModel.isGridCustomizationAvailable,
-                appIconPickerViewModel.isThemedIconAvailable,
-                appIconPickerViewModel.isShapeOptionsAvailable,
-            ) { isGridCustomizationAvailable, isThemedIconAvailable, isShapeOptionsAvailable ->
-                ThemePickerCustomizationOptionsData(
-                    isGridCustomizationAvailable = isGridCustomizationAvailable,
-                    isIconStyleAvailable = isThemedIconAvailable,
-                    isShapeAvailable = isShapeOptionsAvailable,
-                    isColorCustomizationAvailable = !ActivityUtils.isSUWMode(appContext),
-                )
-            }
+        combine(
+            gridPickerViewModel.isGridCustomizationAvailable,
+            if (BaseFlags.get(appContext).isExtendibleThemeManager()) {
+                appIconPickerViewModel.isIconStyleAvailable
+            } else {
+                appIconPickerViewModel.isThemedIconAvailable
+            },
+            appIconPickerViewModel.isShapeOptionsAvailable,
+            fontPickerViewModel.isFontCustomizationAvailable,
+        ) { isGridAvailable, isIconStyleAvailable, isShapeAvailable, isFontAvailable ->
+            val isSetupMode = ActivityUtils.isSUWMode(appContext)
+            ThemePickerCustomizationOptionsData(
+                isGridCustomizationAvailable = isGridAvailable,
+                isIconStyleAvailable = isIconStyleAvailable,
+                isShapeAvailable = isShapeAvailable,
+                isColorCustomizationAvailable = !isSetupMode,
+                isFontCustomizationAvailable = isFontAvailable && !isSetupMode,
+            )
         }
 
     private var onApplyJob: Job? = null
@@ -195,6 +191,7 @@ constructor(
         // preview renderer's smartspace and the clock.
         clockPickerViewModel.setShowKeyguardPreviewRendererSmartspace(true)
         colorPickerViewModel2.resetPreview()
+        fontPickerViewModel.resetPreview()
         darkModeViewModel.resetPreview()
     }
 
@@ -256,6 +253,15 @@ constructor(
             }
         }
 
+    val onCustomizeFontClicked: Flow<(() -> Unit)?> =
+        selectedOption.map {
+            if (it == null) {
+                { defaultCustomizationOptionsViewModel.selectOption(FONT) }
+            } else {
+                null
+            }
+        }
+
     val onCustomizeShapeGridClicked: Flow<(() -> Unit)?> =
         selectedOption.map {
             if (it == null) {
@@ -269,30 +275,41 @@ constructor(
     val onApplyButtonClicked: Flow<((onComplete: () -> Unit) -> Unit)?> =
         selectedOption
             .flatMapLatest {
-                when (it) {
-                    CLOCK -> clockPickerViewModel.onApply
-                    SHORTCUTS -> keyguardQuickAffordancePickerViewModel2.onApply
-                    GRID -> gridPickerViewModel.onApply
-                    APP_ICONS ->
-                        if (BaseFlags.get(appContext).isExtendibleThemeManager()) {
-                            appIconPickerViewModel.iconStyleAndShapeOnApply
-                        } else {
-                            appIconPickerViewModel.shapeAndThemedIconOnApply
-                        }
-                    COLORS ->
-                        combine(colorPickerViewModel2.onApply, darkModeViewModel.onApply) {
-                            colorOnApply,
-                            darkModeOnApply ->
-                            if (colorOnApply == null && darkModeOnApply == null) {
-                                null
+                if (it == FONT) return@flatMapLatest fontPickerViewModel.onApply
+
+                val onApply: Flow<(suspend () -> Unit)?> =
+                    when (it) {
+                        CLOCK -> clockPickerViewModel.onApply
+                        SHORTCUTS -> keyguardQuickAffordancePickerViewModel2.onApply
+                        GRID -> gridPickerViewModel.onApply
+                        APP_ICONS ->
+                            if (BaseFlags.get(appContext).isExtendibleThemeManager()) {
+                                appIconPickerViewModel.iconStyleAndShapeOnApply
                             } else {
-                                {
-                                    colorOnApply?.invoke()
-                                    darkModeOnApply?.invoke()
+                                appIconPickerViewModel.shapeAndThemedIconOnApply
+                            }
+                        COLORS ->
+                            combine(colorPickerViewModel2.onApply, darkModeViewModel.onApply) {
+                                colorOnApply,
+                                darkModeOnApply ->
+                                if (colorOnApply == null && darkModeOnApply == null) {
+                                    null
+                                } else {
+                                    {
+                                        colorOnApply?.invoke()
+                                        darkModeOnApply?.invoke()
+                                    }
                                 }
                             }
+                        else -> flowOf(null)
+                    }
+                onApply.map { action ->
+                    action?.let {
+                        suspend {
+                            it()
+                            true
                         }
-                    else -> flow { emit(null) }
+                    }
                 }
             }
             .map { onApply ->
@@ -303,10 +320,12 @@ constructor(
                             onApplyJob =
                                 viewModelScope.launch {
                                     isApplyInProgress.value = true
-                                    onApply()
-                                    onComplete()
-                                    isApplyInProgress.value = false
-                                    onApplyJob = null
+                                    try {
+                                        if (onApply()) onComplete()
+                                    } finally {
+                                        isApplyInProgress.value = false
+                                        onApplyJob = null
+                                    }
                                 }
                         }
                     }

@@ -236,6 +236,9 @@
     <!-- Title of a page that shows the user the preview of a font selection [CHAR_LIMIT=20] -->
     <string name="preview_name_font">Font</string>
 
+    <!-- Shown when the selected system font could not be applied. -->
+    <string name="font_apply_error">Couldn’t apply font</string>
+
     <!-- Title of a page that shows the user the preview of a set of icons [CHAR_LIMIT=20] -->
     <string name="preview_name_icon">Icon</string>
 

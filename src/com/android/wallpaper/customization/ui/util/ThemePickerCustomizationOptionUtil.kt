@@ -43,6 +43,7 @@ constructor(private val defaultCustomizationOptionUtil: DefaultCustomizationOpti
         PACK_THEME,
         COLORS,
         COLOR_CONTRAST,
+        FONT,
         APP_ICONS,
         GRID,
     }
